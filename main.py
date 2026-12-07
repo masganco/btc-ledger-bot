@@ -11,10 +11,13 @@
 #
 # Strategy (see STRATEGY.md for the reasoning):
 #   - Entry, per asset, only on a confirmed breakout: fast EMA(12) above slow
-#     EMA(16) by 0.3%, price above the fast EMA, and the 6-candle (90-minute)
-#     momentum above +0.8%. Buy 33% of estimated total holdings, at most one
-#     position per asset and three positions total, so the bot is never more than
-#     fully invested and never chases a single asset.
+#     EMA(16) by 0.2%, price above the fast EMA, and the 6-candle (90-minute)
+#     momentum above +0.8% — and the signal must hold for 2 consecutive steps
+#     while a second asset signals within the last 12 steps (cross-asset
+#     confirmation: a real breakout lifts the whole book, a lone blip is
+#     noise). Buy 33% of estimated total holdings, at most one position per
+#     asset and three positions total, so the bot is never more than fully
+#     invested and never chases a single asset.
 #   - Exit, per asset, on the first of: 3% stop-loss below the entry price, 5%
 #     trailing stop below the highest close since entry, or the fast EMA crossing
 #     back below the slow EMA. Every exit sells 100% of the position.
@@ -34,9 +37,13 @@ ASSETS = ("ETH", "SOL", "RAY")
 
 EMA_FAST = 12
 EMA_SLOW = 16
-EMA_GAP = 0.003        # fast EMA must beat slow EMA by 0.3%
+EMA_GAP = 0.002        # fast EMA must beat slow EMA by 0.2% (was 0.3%: the
+                       # 0.3% gap entered ~5-7 hours into a rally; 0.2% enters
+                       # earlier, and the two filters below keep the noise out)
 MOM_N = 6              # momentum window, candles
 MOM_MIN = 0.008        # 6-candle momentum must exceed +0.8%
+CONF_STEPS = 2         # entry signal must hold this many consecutive steps
+CONF_WINDOW = 12       # steps within which a second asset must also signal
 BUY_PCT = 33           # percent of estimated total holdings per entry
 MAX_POSITIONS = 3
 STOP_LOSS = 0.03       # sell when close falls 3% below entry
@@ -63,6 +70,8 @@ class Bot:
         self.entry = {a: 0 for a in ASSETS}
         self.peak = {a: 0 for a in ASSETS}
         self.cool = {a: -10 ** 9 for a in ASSETS}
+        self.conf = {a: 0 for a in ASSETS}   # consecutive steps the entry signal holds
+        self.sig = {a: -10 ** 9 for a in ASSETS}  # last step the entry signal held, per asset
         self.losses = 0
         self.step = -1
         self.last_t = None
@@ -153,14 +162,26 @@ class Bot:
         mom = close / hist[-1 - MOM_N] - 1.0
         if (self.ema_f[asset] > self.ema_s[asset] * (1 + EMA_GAP)
                 and close > self.ema_f[asset] and mom > MOM_MIN):
-            e = self._equity_est()
-            want = (e * BUY_PCT) // 100
-            waiting = sum(pd[2] for pd in self.pending.values()
-                          if pd and pd[0] == "buy")
-            if want <= 0 or want > self.cash - waiting:
-                return HOLD
-            self.pending[asset] = ("buy", t, want)
-            return {"action": "buy", "pct": BUY_PCT}
+            self.conf[asset] += 1
+        else:
+            self.conf[asset] = 0
+        # The signal must persist, and a second asset must be signalling too:
+        # crypto breakouts lift the whole book, so a lone blip in one asset is
+        # noise. Without this, the 0.2% gap bought a false RAY breakout at
+        # step 123 of the practice window and lost on it.
+        if self.conf[asset] < CONF_STEPS:
+            return HOLD
+        self.sig[asset] = k
+        if not any(x != asset and k - self.sig[x] <= CONF_WINDOW for x in ASSETS):
+            return HOLD
+        e = self._equity_est()
+        want = (e * BUY_PCT) // 100
+        waiting = sum(pd[2] for pd in self.pending.values()
+                      if pd and pd[0] == "buy")
+        if want <= 0 or want > self.cash - waiting:
+            return HOLD
+        self.pending[asset] = ("buy", t, want)
+        return {"action": "buy", "pct": BUY_PCT}
         return HOLD
 
 

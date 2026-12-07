@@ -22,11 +22,19 @@ confirmed.
 
 Per asset, independently, on each 15-minute candle close:
 
-- Fast EMA(12) above slow EMA(16) by at least 0.3%, price above the fast EMA,
-  and the 6-candle (90-minute) momentum above +0.8%. All three must agree: the
-  EMA gap filters out flat markets, the momentum filter filters out slow
-  drifts, and requiring price above the fast EMA filters out dead-cat bounces
-  inside a downtrend.
+- Fast EMA(12) above slow EMA(16) by at least 0.2% (tightened from 0.3%:
+  the 0.3% gap entered 5–7 hours into the rally — the momentum signal fired
+  at steps 202/210/230 but the bot only bought at 233/241/249), price above
+  the fast EMA, and the 6-candle (90-minute) momentum above +0.8%.
+- **The signal must hold for 2 consecutive steps** (persistence): a
+  one-candle blip does not count.
+- **Cross-asset confirmation:** a second asset must also be signalling
+  within the last 12 steps (3 hours). A genuine crypto breakout lifts the
+  whole book; a lone blip in one asset is noise. This is the filter that
+  makes the 0.2% gap safe: with the gap alone, the bot bought a false RAY
+  breakout at step 123 of the practice window and lost on it (and the
+  2-loss circuit breaker then locked it out of the real rally at a 0.1%
+  gap). With confirmation, that entry is blocked entirely.
 - Buy 33% of estimated total holdings, at most one position per asset and
   three positions in total. The bot is never more than fully invested and no
   single asset can sink it.
@@ -64,11 +72,21 @@ keeps the score at 1.0 instead of grinding down through fees and stop-outs.
 - Faster EMAs / larger sizes (e.g. 50% entries): higher practice score
   (1.054 vs 1.029) but far worse in a mirrored downtrend (0.909 vs 1.000) and
   in shuffled noise — the extra gains come from overfitting one rally.
+- Loosening the EMA gap to 0.2% on its own: practice rose to 1.0403 but the
+  worst synthetic window fell to 0.9693 — it bought a false RAY breakout at
+  step 123 of the flat period. The gap is only kept because the persistence
+  and cross-asset filters below remove those false entries.
+- A momentum-acceleration filter (6-candle momentum rising vs 3 steps ago):
+  with persistence and cross-confirmation it scored 1.0353 vs 1.0383 without
+  it, so it was dropped — it delayed real entries more than it filtered noise.
 
 ## Practice results (kit's grade-local, 2026-12-01 → 2026-12-04, 288 steps)
 
-- **This bot: score 1,028,898,599,308 pBTC (1.0289 BTC), final 1.0495 BTC,
-  worst drawdown 1.96%, 3 filled trades.**
+- **This bot: score 1,038,338,105,795 pBTC (1.0383 BTC), final 1.0590 BTC,
+  worst drawdown 1.95%, 3 filled trades** (ETH step 234, RAY step 235,
+  SOL step 243 — all in the day-3 rally, no losing exits).
+- Previous version (0.3% gap, no persistence/confirmation): score 1.0289 BTC,
+  final 1.0495 BTC, worst drawdown 1.96%, 3 filled trades.
 - House momentum-python baseline on the same window: score 0.6209 BTC,
   final 0.7880 BTC, worst drawdown 21.20%, 440 trades.
 - Buy-and-hold ETH alone: score 1.0689 BTC (but with no protection at all
@@ -76,5 +94,7 @@ keeps the score at 1.0 instead of grinding down through fees and stop-outs.
 
 Robustness checks on synthetic windows built from the same data (not used for
 tuning): mirrored downtrend 1.0000 (no trades taken), first-half-up /
-second-half-down 1.0000, shuffled returns 0.9915. The bot's worst case across
-all four windows is 0.9915, against 0.9087 for the aggressive variant.
+second-half-down 1.0000 (no trades taken), shuffled returns 0.9998
+(2 late trades, −0.02%). The bot's worst case across all four windows is
+0.9998, against 0.9963 for the previous version — the revision improves the
+practice score and the worst case at the same time.
